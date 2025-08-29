@@ -1,0 +1,333 @@
+{
+  "name": "Smart Contract Audit Workflow (Async & Robust)",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Start",
+      "type": "n8n-nodes-base.start",
+      "typeVersion": 1,
+      "position": [
+        250,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "path": "audit",
+        "options": {}
+      },
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        450,
+        300
+      ],
+      "webhookId": "your-webhook-id"
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.FASTAPI_HOST }}/audit",
+        "options": {},
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "user_id",
+              "value": "={{ $json.body.user_id || 'demo_user' }}"
+            },
+            {
+              "name": "contract_code",
+              "value": "={{ $json.body.contract_code }}"
+            },
+            {
+              "name": "submission_id",
+              "value": "={{ $json.body.submission_id }}"
+            }
+          ]
+        },
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        }
+      },
+      "name": "Call FastAPI /audit",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        850,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.TOOLHOUSE_AGENT_SUMMARIZER_URL }}",
+        "authentication": "headerAuth",
+        "options": {},
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "audit_id",
+              "value": "={{ $json.submission_id }}"
+            },
+            {
+              "name": "audit_text",
+              "value": "={{ JSON.stringify($json.slither_raw) }}"
+            },
+            {
+              "name": "output_format",
+              "value": "json"
+            }
+          ]
+        }
+      },
+      "name": "Call Summarizer Agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        1050,
+        200
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "toolhouse-api-key",
+          "name": "Toolhouse API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.TOOLHOUSE_AGENT_DB_WRITER_URL }}",
+        "authentication": "headerAuth",
+        "options": {},
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "submission_id",
+              "value": "={{ $node['Call FastAPI /audit'].json.submission_id }}"
+            },
+            {
+              "name": "slither_raw",
+              "value": "={{ $node['Call FastAPI /audit'].json.slither_raw }}"
+            },
+            {
+              "name": "risk_score",
+              "value": "={{ $node['Call FastAPI /audit'].json.baseline_risk }}"
+            },
+            {
+              "name": "summary",
+              "value": "={{ $node['Call Summarizer Agent'].json.summary }}"
+            }
+          ]
+        }
+      },
+      "name": "Call DB Writer Agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        1250,
+        200
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "toolhouse-api-key",
+          "name": "Toolhouse API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "responseCode": 202,
+        "options": {},
+        "body": "{\"status\":\"accepted\",\"submission_id\":\"{{ $json.body.submission_id }}\"}"
+      },
+      "name": "Respond Accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        650,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.TOOLHOUSE_AGENT_NOTIFIER_URL }}",
+        "authentication": "headerAuth",
+        "options": {
+          "continueOnFail": true
+        },
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "risk_level",
+              "value": "critical"
+            },
+            {
+              "name": "error_message",
+              "value": "={{ `Workflow failed at node: ${$lastNode.name}. Error: ${$json.error.message}` }}"
+            },
+            {
+              "name": "submission_id",
+              "value": "={{ $node['Call FastAPI /audit'].json.submission_id || $json.body.submission_id }}"
+            },
+            {
+              "name": "contract_name",
+              "value": "N/A"
+            }
+          ]
+        }
+      },
+      "name": "Notify Failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        1250,
+        400
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "toolhouse-api-key",
+          "name": "Toolhouse API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.TOOLHOUSE_AGENT_NOTIFIER_URL }}",
+        "authentication": "headerAuth",
+        "options": {},
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "risk_level",
+              "value": "info"
+            },
+            {
+              "name": "submission_id",
+              "value": "={{ $node['Call FastAPI /audit'].json.submission_id }}"
+            },
+            {
+              "name": "report_url",
+              "value": "={{ `https://your-dashboard.com/results/${$node['Call FastAPI /audit'].json.submission_id}` }}"
+            },
+            {
+              "name": "finding_count",
+              "value": "={{ $node['Call FastAPI /audit'].json.findings_summary.high + $node['Call FastAPI /audit'].json.findings_summary.medium + $node['Call FastAPI /audit'].json.findings_summary.low }}"
+            }
+          ]
+        }
+      },
+      "name": "Notify Success",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        1450,
+        200
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "toolhouse-api-key",
+          "name": "Toolhouse API Key"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Respond Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call FastAPI /audit": {
+      "main": [
+        [
+          {
+            "node": "Call Summarizer Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ],
+      "error": [
+        [
+          {
+            "node": "Notify Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Summarizer Agent": {
+      "main": [
+        [
+          {
+            "node": "Call DB Writer Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ],
+      "error": [
+        [
+          {
+            "node": "Notify Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call DB Writer Agent": {
+      "main": [
+        [
+          {
+            "node": "Notify Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ],
+      "error": [
+        [
+          {
+            "node": "Notify Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond Accepted": {
+      "main": [
+        [
+          {
+            "node": "Call FastAPI /audit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
